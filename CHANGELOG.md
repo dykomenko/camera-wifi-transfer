@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3-beta
+
+- Show live Wi-Fi download speed in MB/s and Mbit/s. Skipped files do not count toward throughput.
+- Reduce memory copying and request up to 2 MiB per PTP/IP read. Reconnects use the previous 1 MiB size. Handle fragmented headers, short replies and disconnects during payload reception.
+
 ## 0.5.2-beta — 2026-11-15
 
 - Wi-Fi (home network): a file with the camera file's name already in the folder is skipped only if it is the same size. A different photo that happens to share the name (numbering restarted after formatting, the 9999 wrap, a second camera) used to be skipped and counted as "already present"; it is now saved as `<name>-new-<n>` and the log says so. Earlier `-new-<n>` copies are checked too, so the next sync does not download them again. Files are still never overwritten.

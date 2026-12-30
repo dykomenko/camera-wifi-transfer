@@ -51,6 +51,15 @@ function setStatus(tone, glyph, title, sub, pill) {
   pillEl.textContent = pill || "";
 }
 
+function transferSpeed(wifi) {
+  if (wifi.rate == null) return "";
+  const mb = wifi.rate / 1e6;
+  const format = new Intl.NumberFormat(state.language || "en", { maximumFractionDigits: 2 });
+  const units = ["ru", "be", "uk"].includes(state.language) ? ["МБ/с", "Мбіт/с"] : ["MB/s", "Mbit/s"];
+  if (state.language === "ru") units[1] = "Мбит/с";
+  return `↓ ${format.format(mb)} ${units[0]}  ·  ${format.format(mb * 8)} ${units[1]}`;
+}
+
 function setProgress(title, numbers, percent, sub, mode) {
   $("progress-title").textContent = title || "";
   $("progress-numbers").textContent = numbers || "";
@@ -123,7 +132,7 @@ function renderWifi() {
       const overall = Math.round((w.current * 100) / w.total);
       setProgress(w.file ? `${w.file}  ${w.filePercent}%` : t("connecting"),
         t("ui_count_of", { current: Math.min(w.current + 1, w.total), total: w.total }) + ` · ${overall}%`,
-        overall, w.storage, "");
+        overall, transferSpeed(w), "");
     } else {
       setProgress(w.status || t("connecting"), "", 0, "", "indeterminate");
     }
@@ -352,6 +361,16 @@ function onEvent(event) {
   switch (type) {
     case "log": log(data); break;
     case "status": w.status = data; break;
+    case "rate":
+      w.rate = data;
+      clearTimeout(w.rateTimer);
+      w.rateTimer = setTimeout(() => {
+        if (state.wifi === w && w.phase === "running") {
+          w.rate = 0;
+          render();
+        }
+      }, 2500);
+      break;
     case "storage": w.storage = data; break;
     case "overall": w.current = data[0]; w.total = data[1]; break;
     case "file_progress": w.file = data[0]; w.filePercent = data[1]; w.total = data[3] || w.total; break;

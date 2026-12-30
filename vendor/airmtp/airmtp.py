@@ -2484,6 +2484,12 @@ def downloadMtpFileObjects_DownloadProgressCallback(bytesReceivedAllCurrentPaylo
 	else:
 		totalObjSizeBytes = totalBytesExpectedAllCurrentPayloads		
 	pctDone = int(float(bytesReceived) / totalObjSizeBytes * 100)
+	callback = downloadMtpFileObjects_DownloadProgressCallback
+	if hasattr(callback, 'lastSample'):
+		now = time.monotonic()
+		if now - callback.lastSample >= 0.25 or bytesReceived == totalObjSizeBytes:
+			cwftGuiEvent('BYTES', bytesReceived)
+			callback.lastSample = now
 	if pctDone != downloadMtpFileObjects_DownloadProgressCallback.lastPctPrinted:
 		# only update if it's changed. it's ok if we miss a single % update when switching files
 		downloadMtpFileObjects_DownloadProgressCallback.lastPctPrinted = pctDone
@@ -2834,7 +2840,10 @@ def downloadMtpFileObjects(firstMtpObjectToDownload = None):
 				# transfer is constrained by g.maxGetObjTransferSize
 				#
 				offsetIntoImage = bytesWritten
-				dataReceived = six.binary_type()
+				if os.environ.get('CAMERA_WIFI_TRANSFER_GUI') == '1':
+					cwftGuiEvent('BYTES', bytesWritten)
+					downloadMtpFileObjects_DownloadProgressCallback.lastSample = time.monotonic()
+				dataReceived = bytearray()
 				while offsetIntoImage < fileSizeBytes:
 					bytesToDownloadThisPiece = min(g.maxGetObjTransferSize, fileSizeBytes-offsetIntoImage)
 					if len(dataReceived)+bytesToDownloadThisPiece > g.maxGetObjBufferSize:
@@ -2853,7 +2862,11 @@ def downloadMtpFileObjects(firstMtpObjectToDownload = None):
 					mtpObject.partialDownloadObj().addDownloadTimeSecs(secondsElapsed(timeStart))
 												
 					dataReceived += mtpTcpCmdResultGetObj.dataReceived				
-					offsetIntoImage += bytesToDownloadThisPiece
+					# Some cameras cap the reply below the requested length.
+					receivedSize = len(mtpTcpCmdResultGetObj.dataReceived)
+					if not 0 < receivedSize <= bytesToDownloadThisPiece:
+						raise mtpwifi.MtpProtocolException("Invalid GetPartialObject reply size")
+					offsetIntoImage += receivedSize
 
 					bIsFinalPiece = (offsetIntoImage == fileSizeBytes)
 					if bIsFinalPiece or len(dataReceived) >= g.maxGetObjBufferSize:
@@ -2861,7 +2874,7 @@ def downloadMtpFileObjects(firstMtpObjectToDownload = None):
 						foDownloadedFile = writeDataToDownloadedFile(foDownloadedFile, localFilenameWithPath, dataReceived, bIsFinalPiece, (bytesWritten != 0)) # close file if this is the last piece
 						mtpObject.partialDownloadObj().addBytesWritten(len(dataReceived))
 						bytesWritten += len(dataReceived)
-						dataReceived = six.binary_type()						
+						dataReceived = bytearray()
 
 				#
 				# we've completed the download and writing of the file

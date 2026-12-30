@@ -119,13 +119,18 @@ def rxPayload(s, rxProgressFunc=None):
 	totalPayloadBytes = 0			# need to initialize here in case exception occurs before var is set
 	payloadBytesReceived = 0		# need to initialize here in case exception occurs before var is set
 	payloadId = None
-	data = six.binary_type()
+	data = bytearray()
 	g_PartialRxDataPayloadData = None
 	g_PartialRxDataPayloadData_SizeIndicated = 0
 	try:
 	
 		# transmitter first sends word indicating size of payload to follow
 		dataPreamble = s.recv(4)
+		while 0 < len(dataPreamble) < 4:
+			part = s.recv(4 - len(dataPreamble))
+			if not part:
+				break
+			dataPreamble += part
 		if len(dataPreamble) < 4:
 			raise socket.error(errno.EBADF, "TCP/IP error receiving data - received insufficient payload preamble bytes (exp=4, got=0x{:x})".format(len(dataPreamble)))
 		(totalBytesIncludingPreamble,) = struct.unpack('<I', dataPreamble)
@@ -133,7 +138,10 @@ def rxPayload(s, rxProgressFunc=None):
 
 		# receive the payload
 		while (payloadBytesReceived < totalPayloadBytes):		
-			data += s.recv(totalPayloadBytes - payloadBytesReceived)
+			chunk = s.recv(min(65536, totalPayloadBytes - payloadBytesReceived))
+			if not chunk:
+				raise socket.error(errno.ECONNRESET, "Camera closed connection during payload")
+			data.extend(chunk)
 			if not payloadId and len(data) >= 4:
 				# if we have not received the payload ID and we have at least 4 bytes of data (first four bytes has payload ID)
 				(payloadId,) = struct.unpack('<I', data[0:4])
@@ -142,7 +150,7 @@ def rxPayload(s, rxProgressFunc=None):
 				rxProgressFunc(payloadBytesReceived - 8) # -8 to exclude header data from count
 				
 		# return the data received [not including 4-byte size preamble]
-		return data
+		return bytes(data)
 	except socket.error as error:
 		if payloadBytesReceived and (payloadId == MTP_TCPIP_PAYLOAD_ID_DataPayload or payloadId == MTP_TCPIP_PAYLOAD_ID_DataPayloadLast) and\
 		  payloadBytesReceived >= 12:
@@ -150,7 +158,7 @@ def rxPayload(s, rxProgressFunc=None):
 			# if this is a data payload and we received at least 12 bytes of data (8 bytes of header data, so at least 4 bytes of actual data),
 			# save it to off to support retry invocation logic (use MTP_OP_GetPartialObject for future retry)
 			#
-			g_PartialRxDataPayloadData = data
+			g_PartialRxDataPayloadData = bytes(data)
 			g_PartialRxDataPayloadData_SizeIndicated = totalPayloadBytes
 		raise # let upper levels print out contents of actual socket.error exception
 
@@ -233,7 +241,7 @@ def execMtpOp(s, mtpOp, cmdArgsPacked=six.binary_type(), dataToSend=six.binary_t
 		#
 		raise MtpProtocolException("Previous transfer interrupted - session in unknown state")
 
-	dataReceivedSoFar = six.binary_type()
+	dataReceivedSoFar = bytearray()
 	dataDirection = getMtpOpDataDirection(mtpOp)
 
 	#
@@ -330,7 +338,7 @@ def execMtpOp(s, mtpOp, cmdArgsPacked=six.binary_type(), dataToSend=six.binary_t
 					raise MtpProtocolException("Camera Protocol Error: {:s}: Data underrun (exp=0x{:08x}, got=0x{:08x})".format(\
 						getMtpOpDesc(mtpOp), totalDataTransferSizeBytesExpectedAcrossAllPayloads, len(dataReceivedSoFar[8:])))											
 					
-				return MtpTcpCmdResult(mtpRespCode, mtpResponseParameter, dataReceivedSoFar)
+				return MtpTcpCmdResult(mtpRespCode, mtpResponseParameter, bytes(dataReceivedSoFar))
 				
 			else:
 				if isDebugLog():
@@ -359,7 +367,7 @@ def execMtpOp(s, mtpOp, cmdArgsPacked=six.binary_type(), dataToSend=six.binary_t
 				raise MtpOpExecFailureException(MTP_RESP_COMMUNICATION_ERROR, \
 					"{:s}: Socket error, partial data received - 0x{:x} of 0x{:x} bytes for specific payload, 0x{:x} of 0x{:x} of total data bytes expected. Error: {:s}".\
 						format(getMtpOpDesc(mtpOp), bytesReceivedLastPayload, lastPayloadExpectedSize, len(dataReceivedSoFar), totalDataTransferSizeBytesExpectedAcrossAllPayloads, str(e)),
-						dataReceivedSoFar, totalDataTransferSizeBytesExpectedAcrossAllPayloads)										
+						bytes(dataReceivedSoFar), totalDataTransferSizeBytesExpectedAcrossAllPayloads)
 
 		except KeyboardInterrupt as e: # <ctrl-c> pressed			
 			gTransferInterruptedBySIGINT = True

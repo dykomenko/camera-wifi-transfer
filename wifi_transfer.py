@@ -349,6 +349,32 @@ class TransferOptions:
         return cls(**{name: values[name] for name in cls.__dataclass_fields__ if name in values})
 
 
+class TransferRate:
+    """Measure payload throughput across files, excluding skipped and resumed bytes."""
+
+    def __init__(self, events):
+        self.events = events
+        self.started = None
+        self.pending = 0
+        self.previous = None
+
+    def begin_file(self):
+        self.previous = None
+
+    def observe(self, received):
+        now = time.monotonic()
+        if self.previous is not None:
+            self.pending += max(0, received - self.previous)
+        self.previous = received
+        if self.started is None:
+            self.started = now
+        elapsed = now - self.started
+        if elapsed >= 1:
+            self.events.put(("rate", self.pending / elapsed))
+            self.pending = 0
+            self.started = now
+
+
 class WifiTransfer:
     def __init__(self, translator: Translator, events: "queue.Queue[tuple[str, Any]]") -> None:
         self.t = translator
@@ -442,6 +468,7 @@ class WifiTransfer:
             items = client.browse_all()
             self.events.put(("log", self.t("files_available", count=len(items))))
 
+            rate = TransferRate(self.events)
             for index, item in enumerate(items, start=1):
                 if self.cancel_requested.is_set():
                     self.events.put(("log", self.t("copy_stopped")))
@@ -455,10 +482,13 @@ class WifiTransfer:
                 self.events.put(("overall", (index - 1, len(items))))
                 self.events.put(("log", self.t("checking_file", filename=filename)))
                 received_data = False
+                rate.begin_file()
+                rate.observe(0)
 
                 def progress(received: int, total: int | None = None) -> None:
                     nonlocal received_data
                     received_data = True
+                    rate.observe(received)
                     if total:
                         percent = min(100, int(received * 100 / total))
                         self.events.put(
@@ -607,7 +637,8 @@ class WifiTransfer:
             while True:
                 attempt += 1
                 exit_code, run_downloaded, run_skipped, total = self._run_backend_once(
-                    command, shown_log_lines
+                    command + ["--maxgetobjtransfersizekb", "2048"] if reconnect_deadline is None else command,
+                    shown_log_lines
                 )
                 downloaded = earlier_downloads + run_downloaded
                 skipped = max(0, run_skipped - earlier_downloads)
@@ -687,12 +718,18 @@ class WifiTransfer:
             kill_process_tree(self.backend_process)
         assert self.backend_process.stdout is not None
         parser = BackendOutputParser()
+        rate = TransferRate(self.events)
         current = 0
         total = 0
         downloaded = 0
         skipped = 0
         for raw_line in self.backend_process.stdout:
             parsed = parser.parse(raw_line)
+            if parsed.received is not None:
+                rate.observe(parsed.received)
+                continue
+            if parsed.current is not None:
+                rate.begin_file()
             if parsed.storage_total is not None and parsed.storage_free is not None:
                 self.events.put(
                     (
