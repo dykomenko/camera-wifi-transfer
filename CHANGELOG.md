@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4-experimental
+
+- Windows PTP/IP tests 1, 2, 4 and 8 MiB reads during normal downloads. It compares three full reads per size by median throughput and prefers the smaller block within 3% of the fastest. The log shows results. Reconnects use 1 MiB.
+
 ## 0.5.3-beta
 
 - Show live Wi-Fi download speed in MB/s and Mbit/s. Skipped files do not count toward throughput.

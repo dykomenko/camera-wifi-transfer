@@ -637,7 +637,7 @@ class WifiTransfer:
             while True:
                 attempt += 1
                 exit_code, run_downloaded, run_skipped, total = self._run_backend_once(
-                    command + ["--maxgetobjtransfersizekb", "2048"] if reconnect_deadline is None else command,
+                    command + ["--autoblock"] if reconnect_deadline is None else command,
                     shown_log_lines
                 )
                 downloaded = earlier_downloads + run_downloaded
@@ -658,6 +658,7 @@ class WifiTransfer:
                     if run_downloaded or reconnect_deadline is None:
                         reconnect_deadline = time.monotonic() + CAMERA_WAIT_SECONDS
                         reconnect_attempt = 0
+                    self.events.put(("block", ("fallback", 1, 0)))
                     reconnect_attempt += 1
                     if not self._pause_before_camera_retry(
                         reconnect_deadline,
@@ -725,6 +726,9 @@ class WifiTransfer:
         skipped = 0
         for raw_line in self.backend_process.stdout:
             parsed = parser.parse(raw_line)
+            if parsed.block:
+                self.events.put(("block", parsed.block))
+                continue
             if parsed.received is not None:
                 rate.observe(parsed.received)
                 continue

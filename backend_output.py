@@ -47,6 +47,7 @@ class ParsedBackendLine:
     storage_total: int | None = None
     storage_free: int | None = None
     storage_label: str | None = None
+    block: tuple[str, int, int] | None = None
     received: int | None = None
     item_done: bool = False
     item_skipped: bool = False
@@ -69,6 +70,8 @@ class BackendOutputParser:
             kind = gui_event.group(1)
             fields = [decode_gui_field(field) for field in (gui_event.group(2) or "").split("\t")]
             try:
+                if kind == "BLOCK" and len(fields) == 3:
+                    return ParsedBackendLine(block=(fields[0], int(fields[1]), int(fields[2])))
                 if kind == "BYTES" and fields:
                     return ParsedBackendLine(received=max(0, int(fields[0])))
                 if kind == "TOTAL" and fields:

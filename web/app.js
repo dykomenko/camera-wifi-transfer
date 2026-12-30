@@ -52,12 +52,13 @@ function setStatus(tone, glyph, title, sub, pill) {
 }
 
 function transferSpeed(wifi) {
-  if (wifi.rate == null) return "";
+  if (wifi.rate == null) return wifi.block || "";
   const mb = wifi.rate / 1e6;
   const format = new Intl.NumberFormat(state.language || "en", { maximumFractionDigits: 2 });
   const units = ["ru", "be", "uk"].includes(state.language) ? ["МБ/с", "Мбіт/с"] : ["MB/s", "Mbit/s"];
   if (state.language === "ru") units[1] = "Мбит/с";
-  return `↓ ${format.format(mb)} ${units[0]}  ·  ${format.format(mb * 8)} ${units[1]}`;
+  const speed = `↓ ${format.format(mb)} ${units[0]}  ·  ${format.format(mb * 8)} ${units[1]}`;
+  return wifi.block ? speed + "  ·  " + wifi.block : speed;
 }
 
 function setProgress(title, numbers, percent, sub, mode) {
@@ -361,6 +362,19 @@ function onEvent(event) {
   switch (type) {
     case "log": log(data); break;
     case "status": w.status = data; break;
+    case "block": {
+      const [stage, size, rate] = data;
+      const ru = state.language === "ru";
+      const labels = ru
+        ? { test: "Тест", median: "Медиана", selected: "Выбрано", fallback: "Резерв" }
+        : { test: "Test", median: "Median", selected: "Selected", fallback: "Fallback" };
+      const label = labels[stage] + " " + size + (ru ? " МиБ" : " MiB");
+      if (stage !== "median") w.block = label;
+      if (stage !== "test") {
+        log(rate ? label + " · " + transferSpeed({ rate }) : label);
+      }
+      break;
+    }
     case "rate":
       w.rate = data;
       clearTimeout(w.rateTimer);

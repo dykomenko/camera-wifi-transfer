@@ -20,6 +20,7 @@ import argparse
 import glob
 import json
 import mtpwifi
+from block_tuning import BlockTuner, MIB
 from mtpdef import *
 import strutil
 import struct
@@ -673,6 +674,7 @@ def processCmdLine():
 	parser.add_argument('--printstackframes', help=argparse.SUPPRESS, type=str.lower, choices=['no', 'yes'], default='no', required=False)
 	parser.add_argument('--mtpobjcache', type=str.lower, choices=['enabled', 'writeonly', 'readonly', 'verify', 'disabled'], help=argparse.SUPPRESS, default='enabled', required=False)	
 	parser.add_argument('--mtpobjcache_maxagemins', help=argparse.SUPPRESS, type=int, default=0, required=False) # default is 0=indefinite (never invalidate based on age)
+	parser.add_argument('--autoblock', action='store_true', help=argparse.SUPPRESS)
 	parser.add_argument('--maxgetobjtransfersizekb', help=argparse.SUPPRESS, type=int, default=DEFAULT_MAX_KB_PER_GET_OBJECT_REQUEST, required=False)	
 	parser.add_argument('--maxgetobjbuffersizekb', help=argparse.SUPPRESS, type=int, default=DEFAULT_MAX_KB_TO_BUFFER_FOR_GET_OBJECT_REQUESTS, required=False)
 	parser.add_argument('--initcmdreq_guid', help=argparse.SUPPRESS, type=str.lower, default='0x7766554433221100-0x0000000000009988', required=False) # GUID order in string is high-low
@@ -774,6 +776,7 @@ def processCmdLine():
 	# else we'll set the capture date filters later for realtime operation
 		
 	g.fileTransferOrder = FILE_TRANSFER_ORDER_OLDEST_FIRST if g.args['transferorder']=='oldestfirst' else FILE_TRANSFER_ORDER_NEWEST_FIRST	
+	g.blockTuner = BlockTuner(lambda *args: cwftGuiEvent('BLOCK', *args)) if g.args['autoblock'] else None
 	g.maxGetObjTransferSize = g.args['maxgetobjtransfersizekb'] * 1024
 	g.maxGetObjBufferSize = g.args['maxgetobjbuffersizekb'] * 1024		
 	verifyIntegerArgStrOptions('maxclockdeltabeforesync', ['disablesync', 'alwayssync'])	
@@ -2845,27 +2848,41 @@ def downloadMtpFileObjects(firstMtpObjectToDownload = None):
 					downloadMtpFileObjects_DownloadProgressCallback.lastSample = time.monotonic()
 				dataReceived = bytearray()
 				while offsetIntoImage < fileSizeBytes:
-					bytesToDownloadThisPiece = min(g.maxGetObjTransferSize, fileSizeBytes-offsetIntoImage)
-					if len(dataReceived)+bytesToDownloadThisPiece > g.maxGetObjBufferSize:
-						# the amount of data we already have + size of this transfer would exceed our configure maxgetobjbuffersize - constrain it
-						bytesToDownloadThisPiece -= (len(dataReceived)+bytesToDownloadThisPiece) - g.maxGetObjBufferSize
+					available = min(fileSizeBytes - offsetIntoImage, g.maxGetObjBufferSize - len(dataReceived))
+					tuner = g.blockTuner
+					if tuner:
+						bytesToDownloadThisPiece = tuner.request_size(available)
+					else:
+						bytesToDownloadThisPiece = min(g.maxGetObjTransferSize, available)
 					if bytesToDownloadThisPiece == 0:
 						# shouldn't happen
 						raise AssertionError("bytesToDownloadThisPiece is zero! offset=0x{:x}, fileSize=0x{:x}, dataReceived=0x{:x}, max=0x{:x}/0x{:x}".format(\
 							offsetIntoImage, fileSizeBytes, len(dataReceived), g.maxGetObjTransferSize, g.maxGetObjBufferSize))
 					applog_d("{:s} - downloading next piece, offset=0x{:x}, count=0x{:x}".format(localFilenameWithoutPath, offsetIntoImage, bytesToDownloadThisPiece))
 					timeStart = secondsElapsed(None)
-					mtpTcpCmdResultGetObj = mtpwifi.execMtpOp(g.socketPrimary, MTP_OP_GetPartialObject, struct.pack('<III',\
-						mtpObject.mtpObjectHandle, offsetIntoImage, bytesToDownloadThisPiece),\
-						rxTxProgressFunc=lambda bytesReceivedAllCurrentPayloads, totalBytesExpectedAllCurrentPayloads :\
-						downloadMtpFileObjects_DownloadProgressCallback(bytesReceivedAllCurrentPayloads, totalBytesExpectedAllCurrentPayloads, offsetIntoImage, fileSizeBytes))
-					mtpObject.partialDownloadObj().addDownloadTimeSecs(secondsElapsed(timeStart))
-												
-					dataReceived += mtpTcpCmdResultGetObj.dataReceived				
-					# Some cameras cap the reply below the requested length.
+					started = time.monotonic()
+					try:
+						mtpTcpCmdResultGetObj = mtpwifi.execMtpOp(
+							g.socketPrimary, MTP_OP_GetPartialObject,
+							struct.pack('<III', mtpObject.mtpObjectHandle, offsetIntoImage, bytesToDownloadThisPiece),
+							rxTxProgressFunc=lambda received, total: downloadMtpFileObjects_DownloadProgressCallback(
+								received, total, offsetIntoImage, fileSizeBytes))
+					except mtpwifi.MtpOpExecFailureException as error:
+						# Retry the same offset only after a complete rejection without data.
+						if (tuner and bytesToDownloadThisPiece > MIB and not error.partialData
+								and error.mtpRespCode in (MTP_RESP_InvalidParameter, MTP_RESP_ParameterNotSupported,
+														 MTP_RESP_GeneralError, MTP_RESP_OperationNotSupported)):
+							tuner.fallback()
+							continue
+						raise
+					elapsed = time.monotonic() - started
+					mtpObject.partialDownloadObj().addDownloadTimeSecs(elapsed)
 					receivedSize = len(mtpTcpCmdResultGetObj.dataReceived)
 					if not 0 < receivedSize <= bytesToDownloadThisPiece:
 						raise mtpwifi.MtpProtocolException("Invalid GetPartialObject reply size")
+					if tuner:
+						tuner.record(bytesToDownloadThisPiece, receivedSize, elapsed)
+					dataReceived.extend(mtpTcpCmdResultGetObj.dataReceived)
 					offsetIntoImage += receivedSize
 
 					bIsFinalPiece = (offsetIntoImage == fileSizeBytes)
