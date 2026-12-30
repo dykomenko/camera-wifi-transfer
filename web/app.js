@@ -366,11 +366,11 @@ function onEvent(event) {
       const [stage, size, rate] = data;
       const ru = state.language === "ru";
       const labels = ru
-        ? { test: "Тест", median: "Медиана", selected: "Выбрано", fallback: "Резерв" }
-        : { test: "Test", median: "Median", selected: "Selected", fallback: "Fallback" };
+        ? { fixed: "Блок", test: "Тест", median: "Медиана", selected: "Выбрано", fallback: "Резерв" }
+        : { fixed: "Block", test: "Test", median: "Median", selected: "Selected", fallback: "Fallback" };
       const label = labels[stage] + " " + size + (ru ? " МиБ" : " MiB");
       if (stage !== "median") w.block = label;
-      if (stage !== "test") {
+      if (stage !== "test" && stage !== "fixed") {
         log(rate ? label + " · " + transferSpeed({ rate }) : label);
       }
       break;

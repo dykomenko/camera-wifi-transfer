@@ -24,6 +24,15 @@ class BlockTuningTests(unittest.TestCase):
         self.assertEqual(self.tuner.request_size(20 * MIB), 4 * MIB)
         self.assertEqual(self.tuner.request_size(123), 123)
 
+    def test_fixed_size_skips_benchmark_and_handles_short_reply(self):
+        tuner = BlockTuner(lambda *event: self.events.append(event), 4 * MIB)
+        self.assertEqual(tuner.request_size(24 * MIB), 4 * MIB)
+        tuner.record(4 * MIB, 4 * MIB, 1)
+        self.assertEqual(tuner.request_size(123), 123)
+        self.assertEqual(self.events, [])
+        tuner.record(4 * MIB, 2 * MIB, 0.5)
+        self.assertEqual(tuner.request_size(24 * MIB), MIB)
+
     def test_short_reply_disables_large_requests(self):
         self.tuner.record(4 * MIB, 2 * MIB, 0.5)
         self.assertEqual(self.tuner.request_size(8 * MIB), MIB)

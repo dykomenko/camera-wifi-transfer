@@ -6,10 +6,10 @@ MIB = 1024 * 1024
 
 
 class BlockTuner:
-    def __init__(self, report):
+    def __init__(self, report, fixed_size=None):
         self.report = report
         self.samples = {size * MIB: [] for size in (1, 2, 4, 8)}
-        self.selected = None
+        self.selected = fixed_size
         self.testing = None
 
     def request_size(self, available):
@@ -39,10 +39,10 @@ class BlockTuner:
         self.report("fallback", 1, 0)
 
     def record(self, requested, received, elapsed):
-        if self.selected:
-            return
-        if received < requested:
+        if received < requested and self.selected != MIB:
             self.fallback()
+            return
+        if self.selected:
             return
         rates = self.samples.get(requested)
         if rates is None or len(rates) >= 3 or elapsed <= 0:

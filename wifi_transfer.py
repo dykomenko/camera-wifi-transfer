@@ -637,7 +637,7 @@ class WifiTransfer:
             while True:
                 attempt += 1
                 exit_code, run_downloaded, run_skipped, total = self._run_backend_once(
-                    command + ["--autoblock"] if reconnect_deadline is None else command,
+                    command + ["--maxgetobjtransfersizekb", "4096" if reconnect_deadline is None else "1024"],
                     shown_log_lines
                 )
                 downloaded = earlier_downloads + run_downloaded

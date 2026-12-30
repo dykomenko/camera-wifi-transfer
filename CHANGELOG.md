@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5-beta
+
+- Windows PTP/IP downloads start at 4 MiB per read, based on the Sony a6500 trial. The app skips calibration and falls back to 1 MiB on short replies, rejected large requests or reconnects.
+
 ## 0.5.4-experimental
 
 - Windows PTP/IP tests 1, 2, 4 and 8 MiB reads during normal downloads. It compares three full reads per size by median throughput and prefers the smaller block within 3% of the fastest. The log shows results. Reconnects use 1 MiB.

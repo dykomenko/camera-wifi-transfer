@@ -776,8 +776,13 @@ def processCmdLine():
 	# else we'll set the capture date filters later for realtime operation
 		
 	g.fileTransferOrder = FILE_TRANSFER_ORDER_OLDEST_FIRST if g.args['transferorder']=='oldestfirst' else FILE_TRANSFER_ORDER_NEWEST_FIRST	
-	g.blockTuner = BlockTuner(lambda *args: cwftGuiEvent('BLOCK', *args)) if g.args['autoblock'] else None
 	g.maxGetObjTransferSize = g.args['maxgetobjtransfersizekb'] * 1024
+	g.blockTuner = None
+	if g.args['autoblock']:
+		g.blockTuner = BlockTuner(lambda *args: cwftGuiEvent('BLOCK', *args))
+	elif os.environ.get('CAMERA_WIFI_TRANSFER_GUI') == '1' and g.maxGetObjTransferSize > MIB:
+		# Keep short-read and rejection fallback without re-running the benchmark.
+		g.blockTuner = BlockTuner(lambda *args: cwftGuiEvent('BLOCK', *args), g.maxGetObjTransferSize)
 	g.maxGetObjBufferSize = g.args['maxgetobjbuffersizekb'] * 1024		
 	verifyIntegerArgStrOptions('maxclockdeltabeforesync', ['disablesync', 'alwayssync'])	
 	verifyIntegerArgRange('rtd_pollingmethod', 0, REALTIME_DOWNLOAD_METHOD_MAX)
@@ -2844,6 +2849,8 @@ def downloadMtpFileObjects(firstMtpObjectToDownload = None):
 				#
 				offsetIntoImage = bytesWritten
 				if os.environ.get('CAMERA_WIFI_TRANSFER_GUI') == '1':
+					if g.blockTuner and g.blockTuner.selected and g.blockTuner.selected > MIB:
+						cwftGuiEvent('BLOCK', 'fixed', g.blockTuner.selected // MIB, 0)
 					cwftGuiEvent('BYTES', bytesWritten)
 					downloadMtpFileObjects_DownloadProgressCallback.lastSample = time.monotonic()
 				dataReceived = bytearray()
